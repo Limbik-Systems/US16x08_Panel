@@ -21,9 +21,22 @@ public partial class App : Application
         {
             if (MainWindow?.DataContext is MainViewModel vm)
                 vm.Dispose();
+            ReleaseSingleInstance();
         };
 
         base.OnStartup(e);
+
+        bool isSelfTest = e.Args.Contains("--self-test");
+
+        // Single-instance guard (normal mode only; --self-test is a transient run that exits via Shutdown).
+        // If another panel is already running, ask it to come to the foreground and exit, so two instances
+        // never fight over the exclusive USB DSP handle (which left the second instance unable to connect).
+        if (!isSelfTest && !TryAcquireSingleInstance())
+        {
+            SignalExistingInstanceToShow();
+            Shutdown(0);
+            return;
+        }
 
         try
         {
@@ -32,7 +45,7 @@ public partial class App : Application
             win.Show();
             win.Activate();
 
-            if (e.Args.Contains("--self-test"))
+            if (isSelfTest)
             {
                 string outDir = e.Args.Length > 1 ? e.Args[1] : AppDomain.CurrentDomain.BaseDirectory;
                 Directory.CreateDirectory(outDir);
@@ -82,6 +95,45 @@ public partial class App : Application
                 MessageBox.Show("Startup error:\n" + ex, "TASCAM US-16x08 Console Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+    }
+
+    // ---- Single-instance guard ----
+    private const string SingleInstanceMutexName = "US16x08_Panel_SingleInstance_v1";
+    private const string ShowSignalName = "US16x08_Panel_ShowSignal_v1";
+    private static System.Threading.Mutex? _singleInstanceMutex;
+
+    // True if we are the first/only instance. Holds the mutex for the process lifetime (static field).
+    private static bool TryAcquireSingleInstance()
+    {
+        try
+        {
+            _singleInstanceMutex = new System.Threading.Mutex(true, SingleInstanceMutexName, out bool createdNew);
+            return createdNew;
+        }
+        catch
+        {
+            return true;   // if the named mutex can't be created, don't block startup
+        }
+    }
+
+    // Ask the already-running instance (which listens on this event in EnableTrayIcon) to pop to the front.
+    private static void SignalExistingInstanceToShow()
+    {
+        try
+        {
+            if (System.Threading.EventWaitHandle.TryOpenExisting(ShowSignalName, out var ev))
+            {
+                ev.Set();
+                ev.Dispose();
+            }
+        }
+        catch { }
+    }
+
+    private static void ReleaseSingleInstance()
+    {
+        try { _singleInstanceMutex?.Dispose(); } catch { }
+        _singleInstanceMutex = null;
     }
 
     private static void CaptureWindowToPng(Window win, string path)

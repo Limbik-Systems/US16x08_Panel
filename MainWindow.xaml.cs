@@ -54,6 +54,12 @@ public partial class MainWindow : Window
     private System.Threading.EventWaitHandle? _quitSignal;
     private System.Threading.RegisteredWaitHandle? _quitReg;
 
+    // A second launch of the app can't run (single-instance guard in App.OnStartup); instead it sets this
+    // named event so this, the already-running instance, pops back to the foreground.
+    private const string ShowSignalName = "US16x08_Panel_ShowSignal_v1";
+    private System.Threading.EventWaitHandle? _showSignal;
+    private System.Threading.RegisteredWaitHandle? _showReg;
+
     /// <summary>Called once at startup in normal mode (never in --self-test, which exits via Shutdown).</summary>
     public void EnableTrayIcon()
     {
@@ -83,6 +89,16 @@ public partial class MainWindow : Window
                 null, -1, executeOnlyOnce: true);
         }
         catch { /* named-event unavailable; taskkill fallback still works */ }
+
+        try
+        {
+            _showSignal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, ShowSignalName);
+            _showReg = System.Threading.ThreadPool.RegisterWaitForSingleObject(
+                _showSignal,
+                (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray)),
+                null, -1, executeOnlyOnce: false);
+        }
+        catch { /* named-event unavailable; a second launch just won't be able to refocus us */ }
     }
 
     private static System.Drawing.Icon LoadTrayIcon()
@@ -169,6 +185,8 @@ public partial class MainWindow : Window
     {
         _quitReg?.Unregister(null);
         _quitSignal?.Dispose();
+        _showReg?.Unregister(null);
+        _showSignal?.Dispose();
         if (_trayIcon != null)
         {
             _trayIcon.Visible = false;
