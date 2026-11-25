@@ -39,6 +39,45 @@ public partial class MainWindow : Window
         _viewModel.MidiVisualsChanged += () => MidiPatchbay.InvalidateVisual();
 
         Closed += OnWindowClosed;
+
+        // Auto-size the window so every open (expanded) channel + the Windows source strips are visible.
+        Loaded += (_, _) => ResizeToFitOpenChannels();
+        foreach (var t in _viewModel.Tracks)
+            t.PropertyChanged += OnTrackPropertyForResize;
+        _viewModel.WindowsSources.CollectionChanged += (_, _) =>
+            Dispatcher.BeginInvoke(new Action(ResizeToFitOpenChannels), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void OnTrackPropertyForResize(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(TrackChannelModel.IsCollapsed))
+            ResizeToFitOpenChannels();
+    }
+
+    // Widen the window so every open (expanded) channel + the Windows-source strips fit without horizontal
+    // scrolling, capped at the screen's working-area width. Collapsed strips count as thin.
+    private void ResizeToFitOpenChannels()
+    {
+        if (WindowState != WindowState.Normal) return;
+
+        double strips = 0.0;
+        foreach (var t in _viewModel.Tracks)
+            strips += (t.IsCollapsed ? 26.0 : 84.0) + 2.0;
+
+        int srcCount = _viewModel.WindowsSources.Count;
+        double sources = srcCount * (84.0 + 2.0);
+        double separator = srcCount > 0 ? 12.0 : 0.0;
+        const double master = 118.0;   // master strip + its left margin
+        const double chrome = 72.0;     // pane margins + window border + scrollbar slack
+
+        double needed = strips + sources + separator + master + chrome;
+
+        var wa = SystemParameters.WorkArea;
+        double target = Math.Max(MinWidth, Math.Min(needed, wa.Width));
+        if (Math.Abs(target - Width) > 1.0) Width = target;
+
+        if (Left + Width > wa.Right) Left = Math.Max(wa.Left, wa.Right - Width);
+        if (Left < wa.Left) Left = wa.Left;
     }
 
     // ---- System-tray (notification area) support ----

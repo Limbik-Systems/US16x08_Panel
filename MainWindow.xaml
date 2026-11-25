@@ -69,14 +69,6 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- MIDI Status Indicator -->
-                    <Border Background="#222222" BorderBrush="#3E3E3E" BorderThickness="1" CornerRadius="2" Padding="8,4" Margin="0,0,6,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="8" Height="8" Fill="#FFB000" Margin="0,0,6,0"/>
-                            <TextBlock Text="{Binding MidiBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#FFB000"/>
-                        </StackPanel>
-                    </Border>
-
                     <Button Content="SCAN USB"
                             Command="{Binding ReconnectHardwareCommand}"
                             Style="{StaticResource AbletonButtonStyle}"
@@ -279,6 +271,7 @@
                     <ScrollViewer Grid.Column="0"
                                   HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal">
                         <ItemsControl ItemsSource="{Binding Tracks}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -525,6 +518,85 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+
+                        <!-- Windows per-app audio source strips (WASAPI sessions), inline with the hardware inputs -->
+                        <Border Width="2" Background="#3A3A3A" Margin="5,8,5,8"
+                                Visibility="{Binding WindowsSources.Count, Converter={x:Static controls:CountToVisibilityConverter.Instance}}"/>
+                        <ItemsControl ItemsSource="{Binding WindowsSources}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Width="84" Margin="0,0,2,0" CornerRadius="2"
+                                            Background="#242A2C" BorderBrush="#2E6E7A" BorderThickness="1">
+                                        <!-- Row heights mirror the hardware strips (6/34/22/24/20/58 above the fader,
+                                             20/30 below) so the fader + meter land in the exact same band. -->
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="6"/>
+                                                <RowDefinition Height="28"/>
+                                                <RowDefinition Height="72"/>
+                                                <RowDefinition Height="58"/>
+                                                <RowDefinition Height="*"/>
+                                                <RowDefinition Height="20"/>
+                                                <RowDefinition Height="30"/>
+                                            </Grid.RowDefinitions>
+
+                                            <Border Grid.Row="0" Background="#00B0C8" CornerRadius="1,1,0,0"/>
+
+                                            <TextBlock Grid.Row="1" Text="WIN SRC" FontSize="8.5" FontWeight="Bold"
+                                                       Foreground="#00C8E0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                                            <TextBlock Grid.Row="2" Text="{Binding AppName}" FontSize="10.5" FontWeight="Bold"
+                                                       Foreground="#E6E6E6" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                       Margin="4,0" ToolTip="{Binding AppName}"/>
+
+                                            <!-- Row 3: Pan / balance knob (trims L vs R channel volume via IChannelAudioVolume) -->
+                                            <StackPanel Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                <controls:AbletonKnob Value="{Binding Pan}" Minimum="-20" Maximum="20"
+                                                                      DefaultValue="0" IsBipolar="True" Width="34" Height="34"
+                                                                      AccentBrush="#00C8E0"
+                                                                      ToolTip="App left/right balance (double-click to center)"/>
+                                                <TextBlock Text="{Binding PanDisplay}" FontSize="9.5" FontWeight="Bold"
+                                                           Foreground="#B8B8B8" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                            </StackPanel>
+
+                                            <!-- Row 4: Vertical Fader + stereo L/R meters (same layout as the master strip) -->
+                                            <Grid Grid.Row="4" Margin="6,2,6,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="10"/>
+                                                    <ColumnDefinition Width="10"/>
+                                                </Grid.ColumnDefinitions>
+                                                <controls:LinearFader Grid.Column="0"
+                                                        Value="{Binding Volume, Mode=TwoWay}"
+                                                        AccentBrush="#00C8E0"
+                                                        HorizontalAlignment="Center" VerticalAlignment="Stretch" Height="Auto"
+                                                        ToolTip="Windows volume for this app (double-click = 100%)"/>
+                                                <controls:AbletonLevelMeter Grid.Column="1" Level="{Binding PeakLeftLinear}"
+                                                                            Width="8" VerticalAlignment="Stretch" Height="Auto"
+                                                                            ToolTip="Live app output level (Left)"/>
+                                                <controls:AbletonLevelMeter Grid.Column="2" Level="{Binding PeakRightLinear}"
+                                                                            Width="8" VerticalAlignment="Stretch" Height="Auto"
+                                                                            ToolTip="Live app output level (Right)"/>
+                                            </Grid>
+
+                                            <Border Grid.Row="5" Background="#161616" BorderBrush="#333333" BorderThickness="1" Margin="4,0,4,2" CornerRadius="2">
+                                                <TextBlock Text="{Binding Volume, StringFormat={}{0:0}%}" FontSize="9.5" FontWeight="Bold"
+                                                           Foreground="#00C8E0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+
+                                            <ToggleButton Grid.Row="6" Content="MUTE" IsChecked="{Binding IsMuted}"
+                                                          Style="{StaticResource AbletonAmberToggleStyle}" Margin="4,1,4,4"
+                                                          ToolTip="Mute this app in Windows"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        </StackPanel>
                     </ScrollViewer>
 
                     <!-- DOCKED RIGHT: MASTER STEREO BUS STRIP -->

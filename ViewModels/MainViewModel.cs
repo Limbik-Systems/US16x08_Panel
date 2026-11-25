@@ -46,6 +46,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _lastHardwareConnected = true;
     private bool _suppressSync;
 
+    // Windows per-application audio sources (WASAPI sessions). Enumerated on the UI thread: the list is
+    // refreshed ~1s and peaks polled each meter tick, but only while the SOURCES tab is showing.
+    private readonly WindowsAudioSessionService _audioSessions = new();
+    private DateTime _lastSourceRefresh = DateTime.MinValue;
+    public ObservableCollection<AudioSourceModel> WindowsSources { get; } = new();
+
     private TrackChannelModel _selectedTrack;
     private SceneMemoryModel _selectedScene;
     private MidiRouteModel? _selectedMidiRoute;
@@ -278,8 +284,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string DevicePathText => _hardware.DevicePath;
     public string FirmwareVersionText => _hardware.FirmwareVersion;
     public string DriverVersionText => _hardware.DriverVersion;
-
-    public string MidiBadgeText => $"{MidiInputPorts.Count} IN / {MidiOutputPorts.Count} OUT // {MidiRoutes.Count(r => r.IsEnabled)} PATCHES";
 
     public string MidiClockDisplay
     {
@@ -634,7 +638,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         OnMidiPortsRescanned();
         SyncMidiRoutesSnapshot();
-        OnPropertyChanged(nameof(MidiBadgeText));
     }
 
     public void HandleMidiRouteToggle(string sourcePortName, string destPortName, bool toggleIfAlreadyExists)
@@ -826,7 +829,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_batchingMidiRoutes) return; // a batch edit (track focus) syncs once when it finishes
         _midiService.UpdateRoutesSnapshot(MidiRoutes);
-        OnPropertyChanged(nameof(MidiBadgeText));
     }
 
     private void OnMeterTimerTick(object? sender, EventArgs e)
@@ -844,6 +846,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             _lastReconnectAttempt = DateTime.UtcNow;
             TryReconnectHardware(manual: false);
+        }
+
+        // Windows per-app sources: these are strips on the main mixer, so poll while the mixer is visible.
+        if (ActiveTabIndex == 0)
+        {
+            if ((DateTime.UtcNow - _lastSourceRefresh).TotalMilliseconds >= 1000)
+            {
+                _lastSourceRefresh = DateTime.UtcNow;
+                RefreshWindowsSources();
+            }
+            foreach (var src in WindowsSources)
+            {
+                var (l, r) = _audioSessions.GetStereoPeak(src.Id);
+                src.PeakLeftLinear = l;
+                src.PeakRightLinear = r;
+            }
         }
 
         _hardware.UpdateMeters(Tracks, SelectedTrack, out double mL, out double mR);
@@ -1219,6 +1237,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    // Reconcile WindowsSources with the live Windows audio sessions (add new apps, drop gone ones,
+    // refresh names + volume/mute). Wires each new model's user-change callbacks back to Windows.
+    private void RefreshWindowsSources()
+    {
+        var infos = _audioSessions.Refresh();
+
+        for (int i = WindowsSources.Count - 1; i >= 0; i--)
+        {
+            if (!infos.Any(s => s.Id == WindowsSources[i].Id))
+                WindowsSources.RemoveAt(i);
+        }
+
+        foreach (var info in infos)
+        {
+            double pan = _audioSessions.GetBalance(info.Id) * 20.0;   // -1..1 -> -20..20
+            var existing = WindowsSources.FirstOrDefault(s => s.Id == info.Id);
+            if (existing == null)
+            {
+                var m = new AudioSourceModel(info.Id, info.AppName);
+                m.SetFromWindows(info.Volume * 100.0, info.Muted, pan);
+                m.VolumeChangedByUser = s => _audioSessions.SetVolume(s.Id, (float)(s.Volume / 100.0));
+                m.MuteChangedByUser = s => _audioSessions.SetMute(s.Id, s.IsMuted);
+                m.PanChangedByUser = s => _audioSessions.SetBalance(s.Id, (float)(s.Pan / 20.0));
+                WindowsSources.Add(m);
+            }
+            else
+            {
+                existing.AppName = info.AppName;
+                existing.SetFromWindows(info.Volume * 100.0, info.Muted, pan);
+            }
+        }
+    }
+
     public void SyncEntireMixerToHardware()
     {
         _hardware.SetComputerToStereoBus(ComputerToStereoBus);
@@ -1250,5 +1301,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DisposeControlSync();
         _midiService.Dispose();
         _hardware.Dispose();
+        _audioSessions.Dispose();
     }
 }

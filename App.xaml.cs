@@ -72,6 +72,8 @@ public partial class App : Application
                     CaptureWindowToPng(win, Path.Combine(outDir, "ableton_control_tab4.png"));
 
                     vm.ActiveTabIndex = 0;
+                    await Task.Delay(650);
+                    CaptureWindowToPng(win, Path.Combine(outDir, "ableton_mixer_tab0_sources.png"));
                     vm.Dispose();
                 }
 
