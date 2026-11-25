@@ -47,6 +47,10 @@ public sealed class TascamHardwareService : IDisposable
     private readonly Thread _workerThread;
     private volatile bool _disposed;
 
+    // Set from the IO path when a vendor IOCTL fails with a device-removal error (unplug / driver reset).
+    // The worker loop then drops the stale handle so IsHardwareConnected flips false and the UI auto-reconnects.
+    private volatile bool _deviceLost;
+
     // Background-polled hardware meter cache (never blocks UI thread or parameter writes)
     private readonly double[] _hwTrackPeaks = new double[16];
     private double _hwMasterL;
@@ -94,6 +98,14 @@ public sealed class TascamHardwareService : IDisposable
         {
             _txSignal.WaitOne(15);
             if (_disposed) return;
+
+            // Device was pulled / driver reset mid-session: drop the dead handle so the UI auto-reconnects.
+            if (_deviceLost && IsHardwareConnected)
+            {
+                lock (_ioLock) { CloseHandleInternal(); }
+                _deviceLost = false;
+                DevicePath = "US-16x08 disconnected — reconnecting…";
+            }
 
             // Priority 1: Immediately flush all coalesced parameter changes
             bool sentAny = false;
@@ -156,7 +168,7 @@ public sealed class TascamHardwareService : IDisposable
             string? foundPath = FindUs16x08DevicePath();
             if (string.IsNullOrEmpty(foundPath))
             {
-                DevicePath = "Simulation Mode (Hardware Unplugged)";
+                DevicePath = "No US-16x08 detected — check the USB cable and that the unit is powered on.";
                 return false;
             }
 
@@ -171,12 +183,19 @@ public sealed class TascamHardwareService : IDisposable
 
             if (hDev == IntPtr.Zero || hDev == new IntPtr(-1))
             {
-                DevicePath = $"Simulation Mode (Driver Busy: {foundPath})";
+                int err = Marshal.GetLastWin32Error();
+                DevicePath = err switch
+                {
+                    2 or 3 => "US-16x08 control driver not ready — replug the USB cable, or reinstall the TASCAM driver.",
+                    5 or 32 => "US-16x08 is busy — another application may be using it. Close it and retry.",
+                    _ => $"Couldn't open the US-16x08 control interface (Windows error {err}) — try replugging the USB cable.",
+                };
                 return false;
             }
 
             _deviceHandle = hDev;
             DevicePath = foundPath;
+            _deviceLost = false;
 
             QuerySampleRateFromHardware();
             QueryDeviceInfoFromHardware();
@@ -389,7 +408,17 @@ public sealed class TascamHardwareService : IDisposable
         for (int i = 0; i < payload.Length; i++)
             buf[0x10 + i] = payload[i];
 
-        return DeviceIoControl(_deviceHandle, IOCTL_TASCAM_VENDOR_CTL, buf, (uint)totalLen, null, 0, out _, IntPtr.Zero);
+        bool ok = DeviceIoControl(_deviceHandle, IOCTL_TASCAM_VENDOR_CTL, buf, (uint)totalLen, null, 0, out _, IntPtr.Zero);
+        if (!ok) MarkIfDeviceGone(Marshal.GetLastWin32Error());
+        return ok;
+    }
+
+    // ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND / ERROR_GEN_FAILURE / ERROR_DEV_NOT_EXIST /
+    // ERROR_NO_SUCH_DEVICE / ERROR_DEVICE_NOT_CONNECTED -> the device went away; flag it for the worker.
+    private void MarkIfDeviceGone(int err)
+    {
+        if (err == 2 || err == 3 || err == 31 || err == 55 || err == 433 || err == 1167)
+            _deviceLost = true;
     }
 
     private unsafe bool VendorControlRead(byte bRequest, ushort wValue, ushort wIndex, Span<byte> outData)
@@ -408,8 +437,9 @@ public sealed class TascamHardwareService : IDisposable
 
         fixed (byte* pOut = outData)
         {
-            return DeviceIoControl(_deviceHandle, IOCTL_TASCAM_VENDOR_CTL, hdr, 0x14, pOut, (uint)outData.Length, out uint returned, IntPtr.Zero)
-                   && returned > 0;
+            bool ok = DeviceIoControl(_deviceHandle, IOCTL_TASCAM_VENDOR_CTL, hdr, 0x14, pOut, (uint)outData.Length, out uint returned, IntPtr.Zero);
+            if (!ok) MarkIfDeviceGone(Marshal.GetLastWin32Error());
+            return ok && returned > 0;
         }
     }
 

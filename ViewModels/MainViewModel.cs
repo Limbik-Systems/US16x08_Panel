@@ -38,6 +38,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly MidiRoutingService _midiService;
     private readonly SceneMemoryService _sceneService;
     private readonly DispatcherTimer _meterTimer;
+
+    // Automatic hardware reconnect: the meter timer polls while offline so a USB replug recovers
+    // without restarting the panel. _lastHardwareConnected starts true so a cold offline start
+    // surfaces the reason on the first tick.
+    private DateTime _lastReconnectAttempt = DateTime.MinValue;
+    private bool _lastHardwareConnected = true;
     private bool _suppressSync;
 
     private TrackChannelModel _selectedTrack;
@@ -468,26 +474,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 StatusMessage = "Routing Preset: All Line Outs 1-8 -> Master L/R Pairs.";
             }
         });
-        ReconnectHardwareCommand = new RelayCommand(_ =>
-        {
-            bool ok = _hardware.TryConnectHardware();
-            OnPropertyChanged(nameof(IsHardwareConnected));
-            OnPropertyChanged(nameof(ConnectionBadgeText));
-            OnPropertyChanged(nameof(DevicePathText));
-            OnPropertyChanged(nameof(FirmwareVersionText));
-            OnPropertyChanged(nameof(CurrentSampleRate));
-            OnPropertyChanged(nameof(SampleRateDisplay));
-            if (ok)
-            {
-                _hardware.ResetStateCache();
-                SyncEntireMixerToHardware();
-                StatusMessage = $"Connected to physical TASCAM US-16x08 ({_hardware.DevicePath})";
-            }
-            else
-            {
-                StatusMessage = "US-16x08 hardware not detected on USB — running in offline mode.";
-            }
-        });
+        ReconnectHardwareCommand = new RelayCommand(_ => TryReconnectHardware(manual: true));
         ClearPacketLogCommand = new RelayCommand(_ => PacketLog.Clear());
 
         // Wire V2 MIDI Commands
@@ -844,6 +831,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnMeterTimerTick(object? sender, EventArgs e)
     {
+        // Track connection transitions and auto-reconnect while offline (e.g. after a USB replug).
+        bool connNow = _hardware.IsHardwareConnected;
+        if (connNow != _lastHardwareConnected)
+        {
+            _lastHardwareConnected = connNow;
+            RaiseHardwareStatusChanged();
+            if (!connNow)
+                StatusMessage = _hardware.DevicePath;   // shows why it dropped + what to do
+        }
+        if (!connNow && (DateTime.UtcNow - _lastReconnectAttempt).TotalMilliseconds >= 1500)
+        {
+            _lastReconnectAttempt = DateTime.UtcNow;
+            TryReconnectHardware(manual: false);
+        }
+
         _hardware.UpdateMeters(Tracks, SelectedTrack, out double mL, out double mR);
         MasterLeftPeak = mL;
         MasterRightPeak = mR;
@@ -1182,6 +1184,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 MidiRoutes);
             SceneMemoryService.ExportTascamIni(dlg.FileName, snap);
             StatusMessage = $"Exported scene to {dlg.FileName}";
+        }
+    }
+
+    private void RaiseHardwareStatusChanged()
+    {
+        OnPropertyChanged(nameof(IsHardwareConnected));
+        OnPropertyChanged(nameof(ConnectionBadgeText));
+        OnPropertyChanged(nameof(DevicePathText));
+        OnPropertyChanged(nameof(FirmwareVersionText));
+        OnPropertyChanged(nameof(CurrentSampleRate));
+        OnPropertyChanged(nameof(SampleRateDisplay));
+    }
+
+    // Shared by the SCAN USB button and the automatic reconnect poll. On success, re-pushes the full
+    // mixer state so the hardware matches the UI after a replug/driver reset.
+    private void TryReconnectHardware(bool manual)
+    {
+        bool ok = _hardware.TryConnectHardware();
+        RaiseHardwareStatusChanged();
+        if (ok)
+        {
+            _hardware.ResetStateCache();
+            SyncEntireMixerToHardware();
+            _lastHardwareConnected = true;
+            StatusMessage = manual
+                ? $"Connected to physical TASCAM US-16x08 ({_hardware.DevicePath})"
+                : "US-16x08 reconnected — mixer state restored to the hardware.";
+        }
+        else
+        {
+            _lastHardwareConnected = false;
+            StatusMessage = _hardware.DevicePath;   // now a clear, actionable reason
         }
     }
 
