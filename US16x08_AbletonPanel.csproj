@@ -13,7 +13,7 @@
     <RootNamespace>US16x08_AbletonPanel</RootNamespace>
     <ApplicationTitle>TASCAM US-16x08 // DSP &amp; MIDI Console V2</ApplicationTitle>
     <!-- Single source of the version: build_installer.cmd and the Inno Setup script read it from the published exe -->
-    <Version>2.4.0</Version>
+    <Version>2.5.0</Version>
     <ApplicationIcon>Assets\US16x08_Panel.ico</ApplicationIcon>
     <Product>US-16x08 DSP &amp; MIDI Console</Product>
     <AssemblyTitle>US-16x08 DSP &amp; MIDI Console</AssemblyTitle>
